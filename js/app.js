@@ -66,7 +66,7 @@
   });
 
   /* ============ ЧИПЫ ============ */
-  var DEFAULT_OFF = { company: 1, money: 1, vehicle: 1, ip: 1 };
+  var DEFAULT_OFF = { company: 1, money: 1, vehicle: 1 };
   function chipEls() { return Array.prototype.slice.call(document.querySelectorAll('#typeChips .chip')); }
   chipEls().forEach(function (chip) {
     chip.addEventListener('click', function () {
@@ -85,7 +85,7 @@
   $('chipsAll').addEventListener('click', function () { setChips(function () { return true; }); });
   $('chipsNone').addEventListener('click', function () { setChips(function () { return false; }); });
   $('chipsDefault').addEventListener('click', function () { setChips(function (t) { return !DEFAULT_OFF[t]; }); });
-  var TYPE_EXPAND = { bank_account: ['bank_account', 'bik'], ogrn: ['ogrn', 'kpp'], doc: ['doc', 'passport_ru'], ip: ['ip', 'url', 'net'], fio: ['fio', 'fio_lat'] };
+  var TYPE_EXPAND = { bank_account: ['bank_account', 'bik'], ogrn: ['ogrn', 'kpp'], ip: ['ip', 'url', 'net'], fio: ['fio', 'fio_lat'] };
   function activeTypes() {
     var out = [];
     chipEls().forEach(function (chip) {
@@ -275,7 +275,12 @@
     var wb = $('warnBox');
     var msgs = [];
     if (res.persons && res.persons.length) {
-      msgs.push('👤 Найдено персон: ' + res.persons.length + ' (' + res.persons.map(function (p) { return p.lemma || p.display || '—'; }).join(', ') + ').');
+      var names = res.persons.map(function (p) {
+        return [p.surnameSurface || p.surname, p.name, p.patronymic].filter(Boolean).map(function (part) {
+          return part.charAt(0).toUpperCase() + part.slice(1);
+        }).join(' ') || '—';
+      });
+      msgs.push('👤 Найдено персон: ' + res.persons.length + ' (' + names.join(', ') + ').');
     }
     if (res.protectedSpans && res.protectedSpans.length) {
       msgs.push('⚖️ Сохранено юридически значимых фрагментов (номера дел, статей, договоров): ' + res.protectedSpans.length + '.');

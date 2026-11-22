@@ -364,7 +364,11 @@
         case 'dob': fake = m.text.replace(/[0-9]/g, function (ch, pos) { return fakeDigits(1, seed + pos); }); break;
         case 'vehicle': fake = fakeDigits(4, seed) + ' XX-' + ((seed % 7) + 1); break;
         case 'company': fake = fakeCompany(m.text, seed); break;
-        case 'money': fake = m.text; break; // суммы не псевдонимизируем
+        case 'money':
+          // Сохраняем разделители и валюту, но заменяем все цифры: выбранная
+          // пользователем сумма не должна оставаться в псевдонимизированном тексте.
+          fake = m.text.replace(/[0-9]/g, function (ch, pos) { return fakeDigits(1, seed + pos); });
+          break;
         default: fake = placeholderFor(m);
       }
       pseudonymCache[key] = fake;

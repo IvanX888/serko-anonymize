@@ -70,9 +70,9 @@
 
   /* ---------- КПП ---------- */
   function isValidKPP(s) {
-    var n = digits(s);
-    if (n.length !== 9) return false;
-    return /^[0-9]{4}[0-9A-ZА-Я]{2}[0-9]{3}$/.test(s.replace(/\s/g, '')) || /^[0-9]{9}$/.test(n);
+    // 4 цифры налогового органа + 2 буквы/цифры причины + 3 цифры порядкового номера.
+    // Нельзя предварительно отбрасывать буквы: валидный КПП может быть, например, 7707AB001.
+    return /^[0-9]{4}[0-9A-ZА-Я]{2}[0-9]{3}$/.test((s || '').replace(/\s/g, '').toUpperCase());
   }
 
   /* ---------- Расчётный счёт РФ (20 цифр) + БИК (ключевание) ---------- */
@@ -83,10 +83,10 @@
     if (bik) {
       var b = digits(bik);
       if (b.length !== 9) return false;
-      keyStr = b.slice(-3) + acc; // РКЦ/ГРКЦ: 0 + 5,6 разряды БИК — упрощённо
-      if (b.slice(6, 8) === '00') keyStr = '0' + b.slice(4, 6) + acc;
+      // Для счёта в РКЦ/ГРКЦ 5–6 разряды БИК равны 00: используем 0 + эти разряды.
+      // Для остальных счетов — последние три разряда БИК.
+      keyStr = b.slice(4, 6) === '00' ? '0' + b.slice(4, 6) + acc : b.slice(-3) + acc;
     } else {
-      keyStr = acc; // без БИК: контрольный разряд счёта (9-я цифра) проверяется по префиксу 000
       keyStr = '000' + acc;
     }
     var weights = [7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1, 3, 7, 1];
@@ -151,9 +151,10 @@
     var id = (s || '').replace(/\s/g, '').toUpperCase();
     var m = id.match(/^([0-9]{2})([0-9]{2})([0-9]{2})[0-9]([A-ZА-Я])([0-9]{3})(PB|РВ)([0-9])$/);
     if (!m) return false;
-    var dd = parseInt(m[1], 10), mm = parseInt(m[2], 10);
-    if (dd < 1 || dd > 31 || mm < 1 || mm > 12) return false;
-    return true;
+    var dd = parseInt(m[1], 10), mm = parseInt(m[2], 10), yy = parseInt(m[3], 10);
+    if (mm < 1 || mm > 12) return false;
+    var daysInMonth = new Date(Date.UTC(2000 + yy, mm, 0)).getUTCDate();
+    return dd >= 1 && dd <= daysInMonth;
   }
 
   /* ---------- Паспорт РФ: серия (регион + год выпуска бланка) ---------- */
@@ -187,7 +188,7 @@
     var s = (series || '').toUpperCase().replace(/\s/g, '');
     var n = digits(number);
     if (s.length !== 2 || n.length !== 7) return false;
-    return BY_PASSPORT_SERIES.indexOf(s) !== -1 || /^[A-ZА-Я]{2}$/.test(s);
+    return BY_PASSPORT_SERIES.indexOf(s) !== -1;
   }
 
   /* ---------- Госномер ТС ---------- */

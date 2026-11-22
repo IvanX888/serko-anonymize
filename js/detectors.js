@@ -110,7 +110,12 @@
     while ((m = re3b.exec(text)) !== null) {
       var gs3 = m.index + m[0].indexOf(m[1]);
       if (inSpans(protectedSpans, gs3, gs3 + m[1].length)) continue;
-      if (!hasCtx(text, m.index, m.index + m[0].length, /удостоверен|водительск|свидетельств/i, 60, 20)) continue;
+      var docCtx = /удостоверен|водительск|свидетельств/i;
+      var beforeDoc = text.slice(Math.max(0, m.index - 60), m.index);
+      var afterDoc = text.slice(m.index + m[0].length, m.index + m[0].length + 60);
+      var docBefore = new RegExp('(?:' + docCtx.source + ')[^.\\n]{0,60}$', 'i').test(beforeDoc);
+      var docAfter = new RegExp('^[^.\\n]{0,40}(?:' + docCtx.source + ')', 'i').test(afterDoc);
+      if (!docBefore && !docAfter) continue;
       pushGroup(out, m, 1, text, 'doc', 86, 'Водительское удостоверение (серия №)', false);
     }
     // Старая числовая серия: «серия 4509 № 123456»
@@ -225,14 +230,17 @@
   /** ОГРН/ОГРНИП/КПП */
   function detectOGRN(text, protectedSpans) {
     var out = [];
-    var re = /(ОГРНИП|ОГРН|КПП)[:\s]*([0-9]{9}|[0-9]{13}|[0-9]{15})(?![0-9])/gi;
+    var re = /(ОГРНИП|ОГРН|КПП)[:\s]*([0-9A-ZА-Я]{9}|[0-9]{13}|[0-9]{15})(?![0-9A-ZА-Я])/gi;
     var m;
     while ((m = re.exec(text)) !== null) {
       if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
       var label = m[1].toUpperCase();
       var num = m[2], type, valid;
       if (label === 'КПП') { type = 'kpp'; valid = Val.isValidKPP(num); }
-      else { type = 'ogrn'; valid = Val.isValidOGRN(num); }
+      else {
+        if (!/^[0-9]+$/.test(num)) continue;
+        type = 'ogrn'; valid = Val.isValidOGRN(num);
+      }
       pushGroup(out, m, 2, text, type, valid ? 98 : 88, label + (valid ? ' (контрольная сумма ✓)' : ' (по контексту)'), valid);
     }
     // ОГРН без контекста — только с валидной контрольной суммой
@@ -313,16 +321,23 @@
     return out;
   }
 
-  /** Банковские карты (Лун) */
+  /** Банковские карты (Лун), 13–19 цифр */
   function detectCards(text, protectedSpans) {
     var out = [];
-    var re = /(?<![0-9])((?:[0-9]{4}[\s-]?){3}[0-9]{4})(?![0-9])/g;
+    var cardPatterns = [
+      /(?<![0-9])([0-9]{13,19})(?![0-9])/g,
+      /(?<![0-9])((?:[0-9]{4}[\s-]+){2,4}[0-9]{1,4})(?![0-9])(?![\s-]+[0-9])/g,
+      /(?<![0-9])([0-9]{4}[\s-][0-9]{6}[\s-][0-9]{5})(?![0-9])/g // Amex: 4-6-5
+    ];
     var m;
-    while ((m = re.exec(text)) !== null) {
-      if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
-      var valid = Val.isValidCard(m[1]);
-      if (!valid && !hasCtx(text, m.index, m.index + m[0].length, /карт[аыоеу]|карточк|visa|mastercard|мир[а-я]*|belkart|белкарт/i, 60, 30)) continue;
-      push(out, m.index, m.index + m[0].length, text, 'card', valid ? 98 : 85, valid ? 'Банковская карта (Лун ✓)' : 'Банковская карта (по контексту)', valid);
+    for (var cp = 0; cp < cardPatterns.length; cp++) {
+      var re = cardPatterns[cp];
+      while ((m = re.exec(text)) !== null) {
+        if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
+        var valid = Val.isValidCard(m[1]);
+        if (!valid && !hasCtx(text, m.index, m.index + m[0].length, /карт[аыоеу]|карточк|visa|mastercard|мир[а-я]*|belkart|белкарт/i, 60, 30)) continue;
+        push(out, m.index, m.index + m[0].length, text, 'card', valid ? 98 : 85, valid ? 'Банковская карта (Лун ✓)' : 'Банковская карта (по контексту)', valid);
+      }
     }
     var re2 = /(?:CVV|CVC)[:\s]*[0-9]{3}/gi;
     while ((m = re2.exec(text)) !== null) {
@@ -376,17 +391,28 @@
     return out;
   }
 
-  /** Даты рождения (только с контекстом) и даты документов */
+  /** Даты рождения (только с непосредственным контекстом) */
   function detectDates(text, protectedSpans) {
     var out = [];
     var monthsFull = Dict.monthsFull, monthsShort = Dict.monthsShort;
     var dobCtx = /дата\s*рождения|д\s*[-.]\s*р\s*[-.]|родился|родилась|г\.?\s*р\.?(?=[\s0-9,).]|$)|года\s*рождения|д\.р\.|народзі[ўв]ся|нарадзілася/i;
+    var dobBefore = new RegExp('(?:' + dobCtx.source + ')[^0-9]{0,45}$', 'i');
+    // Граница после маркера обязательна: иначе «…2025 г.\nГражданин» ложно
+    // распознаётся как «г. р.» (буквы «Гр» в слове «Гражданин»).
+    var dobAfter = /^[\s,.:;-]*(?:г\.?\s*р\.?|года\s*рождения|рождения)(?![a-zа-яёіў])/i;
+    function hasDobContext(start, end) {
+      // Между маркером рождения и датой не должно быть другой даты. Иначе
+      // «Дата рождения: … . Дата договора: …» ошибочно скрывало обе даты.
+      var before = text.slice(Math.max(0, start - 80), start);
+      var after = text.slice(end, Math.min(text.length, end + 30));
+      return dobBefore.test(before) || dobAfter.test(after);
+    }
     // Числовые даты с контекстом рождения
     var re = /([0-9]{1,2}[./-][0-9]{1,2}[./-](?:19|20)[0-9]{2})/g;
     var m;
     while ((m = re.exec(text)) !== null) {
       if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
-      if (hasCtx(text, m.index, m.index + m[0].length, dobCtx, 60, 40)) {
+      if (hasDobContext(m.index, m.index + m[0].length)) {
         push(out, m.index, m.index + m[0].length, text, 'dob', 95, 'Дата рождения (контекст)', false);
       }
     }
@@ -394,7 +420,7 @@
     var re2 = new RegExp('([0-9]{1,2}[\\s]+(?:' + monthsFull + '|' + monthsShort + ')[\\s]+(?:19|20)[0-9]{2}[\\s]*(?:г(?:ода)?)?)(?![a-zа-я])', 'gi');
     while ((m = re2.exec(text)) !== null) {
       if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
-      if (hasCtx(text, m.index, m.index + m[0].length, dobCtx, 60, 40)) {
+      if (hasDobContext(m.index, m.index + m[0].length)) {
         push(out, m.index, m.index + m[0].length, text, 'dob', 95, 'Дата рождения (контекст)', false);
       }
     }
@@ -607,18 +633,36 @@
     var out = [];
     var patterns = [
       { re: /(?<![0-9])((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9])/g, type: 'ip', score: 85, reason: 'IPv4' },
-      { re: /(https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?)/g, type: 'url', score: 90, reason: 'URL' },
-      { re: /(www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/[^\s]*)?)/g, type: 'url', score: 88, reason: 'URL (www)' },
+      { re: /(https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::[0-9]{1,5})?(?:[/?#][^\s]*)?)/g, type: 'url', score: 90, reason: 'URL' },
+      { re: /(www\.[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::[0-9]{1,5})?(?:[/?#][^\s]*)?)/g, type: 'url', score: 88, reason: 'URL (www)' },
       { re: /(?<![0-9A-Fa-f])((?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})(?![0-9A-Fa-f])/g, type: 'net', score: 90, reason: 'MAC-адрес' },
       { re: /(?<![0-9.])(-?[0-9]{1,2}[.,][0-9]{4,},?\s*-?[0-9]{1,3}[.,][0-9]{4,})(?![0-9])/g, type: 'net', score: 85, reason: 'GPS-координаты' }
     ];
+    function trimUrl(value) {
+      var result = value.replace(/[.,;:!?»"'<>]+$/g, '');
+      var pairs = [['(', ')'], ['[', ']'], ['{', '}']];
+      for (var i = 0; i < pairs.length; i++) {
+        var open = pairs[i][0], close = pairs[i][1];
+        while (result.slice(-1) === close && result.split(close).length > result.split(open).length) {
+          result = result.slice(0, -1);
+        }
+      }
+      return result;
+    }
     for (var p = 0; p < patterns.length; p++) {
       var pt = patterns[p];
       pt.re.lastIndex = 0;
       var m;
       while ((m = pt.re.exec(text)) !== null) {
-        if (inSpans(protectedSpans, m.index, m.index + m[0].length)) continue;
-        push(out, m.index, m.index + m[0].length, text, pt.type, pt.score, pt.reason, false);
+        if (pt.type === 'ip') {
+          var octets = m[1].split('.');
+          var invalidIp = octets.some(function (part) { return parseInt(part, 10) > 255; });
+          if (invalidIp) continue;
+        }
+        var matched = pt.type === 'url' ? trimUrl(m[0]) : m[0];
+        var end = m.index + matched.length;
+        if (inSpans(protectedSpans, m.index, end)) continue;
+        push(out, m.index, end, text, pt.type, pt.score, pt.reason, false);
       }
     }
     return out;
@@ -640,6 +684,8 @@
   var ALL_DETECTORS = {
     fio_lat: detectLatinFio,
     passport_ru: detectPassportRU,
+    doc: detectPassportRU,
+    polis: detectPassportRU,
     passport_by: detectPassportBY,
     personal_id_by: detectPassportBY, // тот же детектор
     inn: detectINN,

@@ -350,7 +350,12 @@
       }
       seenSpans[key] = true;
       var scored = scoreCandidate(text, cand, customWords, userStop);
-      if (scored.score >= threshold) filtered.push(scored);
+      var stoppedByUser = cand.text.split(/[\s-]+/).some(function (part) {
+        return userStop.indexOf(cleanWord(part).toLowerCase()) !== -1;
+      });
+      // Пользовательское стоп-слово должно гарантированно сохранять фрагмент:
+      // одного штрафа к score недостаточно для кандидатов с маркером и отчеством.
+      if (!stoppedByUser && scored.score >= threshold) filtered.push(scored);
     }
 
     /* ============ КОНСОЛИДАЦИЯ ПЕРСОН ============ */
